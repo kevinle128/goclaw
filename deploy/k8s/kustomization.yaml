@@ -11,4 +11,4 @@ resources:
 # quoted: an unquoted all-digit sha would be read as a number.
 images:
   - name: ghcr.io/kevinle128/goclaw-gateway
-    newTag: "d7595ec"
+    newTag: "e55600c"
