@@ -1,0 +1,23 @@
+# Applied by hand once, on the management cluster: kubectl apply -f argocd-application.yaml
+# Needs an Argo CD repo credential for the GitHub repo (see README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: goclaw
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/kevinle128/goclaw.git
+    targetRevision: release/kevin
+    path: deploy/k8s
+  destination:
+    # common-dev (Argo CD cluster secret argocd/cluster-common-dev)
+    server: https://100.88.18.71:6443
+    namespace: goclaw
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

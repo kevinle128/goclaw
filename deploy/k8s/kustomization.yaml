@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: goclaw
+
+resources:
+  - postgres.yaml
+  - jaeger.yaml
+  - goclaw.yaml
+
+# CI rewrites the newTag line (the short commit of the build). Keep the value
+# quoted: an unquoted all-digit sha would be read as a number.
+images:
+  - name: ghcr.io/kevinle128/goclaw-gateway
+    newTag: "d7595ec"

@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      # Service links would inject POSTGRES_PORT=tcp://... into pods.
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg18
+          ports:
+            - name: pg
+              containerPort: 5432
+          env:
+            - { name: POSTGRES_USER, value: goclaw }
+            - { name: POSTGRES_DB, value: goclaw }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: goclaw-env, key: POSTGRES_PASSWORD } }
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, goclaw, -d, goclaw]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [pg_isready, -U, goclaw, -d, goclaw]
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          # The pg18 image keeps PGDATA at /var/lib/postgresql/18/docker, so the
+          # volume mounts at the parent path, as in the compose file.
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg

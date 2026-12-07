@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: goclaw-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: goclaw-workspace
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goclaw
+  labels:
+    app: goclaw
+spec:
+  # One replica, Recreate and RWO PVCs state the single-writer intent. Recreate
+  # also frees host port 18790 before the new pod binds it.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: goclaw
+  template:
+    metadata:
+      labels:
+        app: goclaw
+    spec:
+      # The host bridge (goclaw acp --server=ws://127.0.0.1:18790) connects to the
+      # node address, so the pod shares the node network. ClusterFirstWithHostNet
+      # keeps cluster names (postgres, jaeger, game-db-mcp) resolvable.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # Service links would inject variables such as POSTGRES_PORT=tcp://... that shadow settings.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: goclaw
+          image: ghcr.io/kevinle128/goclaw-gateway
+          ports:
+            - name: http
+              containerPort: 18790
+          # Secrets (token, encryption key, DSN, provider keys) come from goclaw-env.
+          envFrom:
+            - secretRef:
+                name: goclaw-env
+          env:
+            - { name: GOCLAW_HOST, value: 0.0.0.0 }
+            - { name: GOCLAW_PORT, value: "18790" }
+            - { name: GOCLAW_CONFIG, value: /app/data/config.json }
+            - { name: GOCLAW_SKILLS_DIR, value: /app/data/skills }
+            - { name: GOCLAW_MCP_ALLOWED_HOSTS, value: game-db-mcp.game-db-mcp.svc.cluster.local }
+            - { name: GOCLAW_TELEMETRY_ENABLED, value: "true" }
+            - { name: GOCLAW_TELEMETRY_ENDPOINT, value: "jaeger.goclaw.svc.cluster.local:4317" }
+            - { name: GOCLAW_TELEMETRY_PROTOCOL, value: grpc }
+            - { name: GOCLAW_TELEMETRY_INSECURE, value: "true" }
+            - { name: GOCLAW_TELEMETRY_SERVICE_NAME, value: goclaw-gateway }
+          # Compose healthcheck: GET /health every 30 s, 10 s start period, 3 retries.
+          # The startup probe leaves room for the schema upgrade the entrypoint runs.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # The entrypoint starts as root, then drops to user goclaw (uid 1000) with
+          # su-exec, so it needs these three capabilities. The root file system stays
+          # writable: the compose file does not set read_only and apk installs need it.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [SETUID, SETGID, CHOWN]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: workspace
+              mountPath: /app/workspace
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: goclaw-data
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: goclaw-workspace
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
