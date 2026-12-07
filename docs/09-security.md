@@ -77,6 +77,8 @@ flowchart TD
     S3 --> ALLOW["Allow request"]
 ```
 
+MCP server URLs use a separate check (`internal/mcp/url_validation.go`). Set `GOCLAW_MCP_ALLOWED_HOSTS` to a comma-separated list of exact hostnames (case-insensitive) to let those hosts resolve to private IPs, for example in-cluster services; other SSRF users (web fetch, webhooks, providers) are not affected.
+
 **Path traversal**: `resolvePath()` applies `filepath.Clean()` then `HasPrefix()` to ensure all paths stay within the workspace. With `restrict = true`, any path outside the workspace is blocked.
 
 **PathDenyable** -- An interface that lets filesystem tools reject specific path prefixes:
