@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"net"
 	"testing"
 
 	"github.com/nextlevelbuilder/goclaw/internal/security"
@@ -281,6 +282,35 @@ func TestValidateHeaders_EnvVarCheck(t *testing.T) {
 			}
 			if !tt.wantErr && err != nil {
 				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateURL_AllowedHosts(t *testing.T) {
+	prev := lookupIP
+	t.Cleanup(func() { lookupIP = prev })
+	lookupIP = func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("10.43.12.7")}, nil }
+
+	const rawURL = "http://game-db-mcp.game-db-mcp.svc.cluster.local:8765/mcp"
+	tests := []struct {
+		name    string
+		env     string
+		url     string
+		wantErr bool
+	}{
+		{"listed host passes", "game-db-mcp.game-db-mcp.svc.cluster.local", rawURL, false},
+		{"case-insensitive and trimmed", " other ,GAME-DB-MCP.Game-DB-MCP.svc.cluster.local ", rawURL, false},
+		{"unlisted private host fails", "other.svc.cluster.local", rawURL, true},
+		{"empty variable keeps default", "", rawURL, true},
+		{"partial hostname does not match", "svc.cluster.local", rawURL, true},
+		{"scheme check stays", "game-db-mcp.game-db-mcp.svc.cluster.local", "ftp://game-db-mcp.game-db-mcp.svc.cluster.local/mcp", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GOCLAW_MCP_ALLOWED_HOSTS", tt.env)
+			if err := ValidateURL(tt.url); (err != nil) != tt.wantErr {
+				t.Errorf("ValidateURL(%q) err = %v, wantErr %v", tt.url, err, tt.wantErr)
 			}
 		})
 	}
