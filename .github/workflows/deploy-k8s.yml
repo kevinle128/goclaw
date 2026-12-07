@@ -1,0 +1,102 @@
+name: Build and deploy to K3s
+
+# Each push to release/kevin builds the gateway image and pushes it to GHCR with
+# the short commit as tag. The deploy job then commits that tag to
+# deploy/k8s/kustomization.yaml on release/kevin; Argo CD syncs the K3s cluster
+# common-dev from that file. The commit carries [skip ci], and its path is in
+# paths-ignore, so it does not start another run.
+
+on:
+  push:
+    branches: [release/kevin]
+    paths-ignore:
+      - deploy/k8s/**
+      - docs/**
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Commit the new image tag to the manifests after the build
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-release-kevin
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build gateway image
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.rev.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: rev
+        run: echo "revision=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            ENABLE_OTEL=true
+            ENABLE_EMBEDUI=true
+            ENABLE_PYTHON=true
+            ENABLE_NODE=true
+            ENABLE_FULL_SKILLS=false
+            VERSION=${{ steps.rev.outputs.revision }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/goclaw-gateway:${{ steps.rev.outputs.revision }}
+            ghcr.io/${{ github.repository_owner }}/goclaw-gateway:release-kevin
+          labels: |
+            org.opencontainers.image.revision=${{ steps.rev.outputs.revision }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Commit image tag
+    needs: build
+    if: github.event_name == 'push' || inputs.deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      REVISION: ${{ needs.build.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/kevin
+      - name: Set the image tag in the manifests
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^( *newTag: ).*/\1\"${REVISION}\"/" deploy/k8s/kustomization.yaml
+          test "$(grep -c "newTag: \"${REVISION}\"" deploy/k8s/kustomization.yaml)" -eq 1
+          if git diff --quiet; then
+            echo "tag ${REVISION} is already in the manifests"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(deploy): set image tag to ${REVISION} [skip ci]"
+          for _ in 1 2 3; do
+            git push origin HEAD:release/kevin && exit 0
+            git pull --rebase origin release/kevin
+          done
+          echo "could not push the tag commit" >&2
+          exit 1
